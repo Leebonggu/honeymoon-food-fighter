@@ -1,0 +1,79 @@
+{
+  "sydney": {
+    "name": "Sydney",
+    "country": "Australia",
+    "searchAreas": [
+      "Sydney CBD",
+      "Circular Quay",
+      "Darling Harbour",
+      "Barangaroo",
+      "The Rocks",
+      "Surry Hills",
+      "Newtown"
+    ],
+    "defaultLimit": 150
+  },
+  "auckland": {
+    "name": "Auckland",
+    "country": "New Zealand",
+    "searchAreas": [
+      "Auckland CBD",
+      "Viaduct Harbour",
+      "Ponsonby",
+      "Britomart",
+      "Wynyard Quarter",
+      "Parnell",
+      "Newmarket"
+    ],
+    "defaultLimit": 150
+  },
+  "queenstown": {
+    "name": "Queenstown",
+    "country": "New Zealand",
+    "searchAreas": [
+      "Queenstown Central",
+      "Queenstown Mall",
+      "Steamer Wharf",
+      "Fernhill"
+    ],
+    "defaultLimit": 80
+  },
+  "christchurch": {
+    "name": "Christchurch",
+    "country": "New Zealand",
+    "searchAreas": [
+      "Christchurch Central",
+      "Victoria Street",
+      "The Terrace",
+      "Sumner Beach",
+      "Lyttelton"
+    ],
+    "defaultLimit": 100
+  },
+  "tekapo": {
+    "name": "Lake Tekapo",
+    "country": "New Zealand",
+    "searchAreas": [
+      "Lake Tekapo Village"
+    ],
+    "defaultLimit": 20
+  },
+  "wanaka": {
+    "name": "Wanaka",
+    "country": "New Zealand",
+    "searchAreas": [
+      "Wanaka Central",
+      "Wanaka Lakefront"
+    ],
+    "defaultLimit": 30
+  },
+  "mountcook": {
+    "name": "Mount Cook",
+    "country": "New Zealand",
+    "searchAreas": [
+      "Mount Cook Village",
+      "Aoraki"
+    ],
+    "defaultLimit": 10
+  }
+}
