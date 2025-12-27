@@ -11,6 +11,9 @@
     "crawl:auckland": "node src/index.js crawl --city auckland --category all --export",
     "crawl:queenstown": "node src/index.js crawl --city queenstown --category all --export",
     "crawl:christchurch": "node src/index.js crawl --city christchurch --category all --export",
+    "crawl:wanaka": "node src/index.js crawl --city wanaka --category all --export",
+    "crawl:tekapo": "node src/index.js crawl --city tekapo --category all --export",
+    "crawl:MountCook": "node src/index.js crawl --city MountCook --category all --export",
     "crawl:test": "node src/index.js crawl --city sydney --category restaurant --limit 5 --export"
   },
   "keywords": [

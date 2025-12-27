@@ -9,6 +9,66 @@ import { analyzeReviews } from '../analyzers/sentiment.js';
 const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 /**
+ * Print failure summary
+ * @param {Object} failureLog - Failure log object
+ * @param {number} totalAreas - Total number of areas searched
+ * @param {number} successfulPlaces - Number of successfully scraped places
+ */
+function printFailureSummary(failureLog, totalAreas, successfulPlaces) {
+  console.log('\n' + '='.repeat(60));
+  console.log('📊 CRAWLING SUMMARY');
+  console.log('='.repeat(60));
+
+  // Areas summary
+  console.log(`\n🏙️  Areas:`);
+  console.log(`   Total searched: ${totalAreas}`);
+  console.log(`   Failed: ${failureLog.areas.length}`);
+  if (failureLog.areas.length > 0) {
+    console.log(`   Failed areas:`);
+    failureLog.areas.forEach(area => {
+      console.log(`     - ${area.area}: ${area.reason}`);
+    });
+  }
+
+  // Places summary
+  const totalAttempted = successfulPlaces + failureLog.places.length;
+  const successRate = totalAttempted > 0 ? ((successfulPlaces / totalAttempted) * 100).toFixed(1) : 0;
+
+  console.log(`\n🏪 Places:`);
+  console.log(`   Successful: ${successfulPlaces}`);
+  console.log(`   Failed: ${failureLog.places.length}`);
+  console.log(`   Success rate: ${successRate}%`);
+
+  if (failureLog.places.length > 0) {
+    console.log(`   Failed places (showing first 10):`);
+    failureLog.places.slice(0, 10).forEach((place, idx) => {
+      const areaInfo = place.area ? `[${place.area}] ` : '';
+      console.log(`     ${idx + 1}. ${areaInfo}${place.reason}`);
+      if (place.url) {
+        console.log(`        URL: ${place.url.substring(0, 80)}...`);
+      }
+    });
+    if (failureLog.places.length > 10) {
+      console.log(`     ... and ${failureLog.places.length - 10} more`);
+    }
+  }
+
+  // Reviews summary
+  console.log(`\n💬 Reviews:`);
+  console.log(`   Failed to extract: ${failureLog.reviews.length}`);
+  if (failureLog.reviews.length > 0 && failureLog.reviews.length <= 10) {
+    console.log(`   Places with review extraction failures:`);
+    failureLog.reviews.forEach(review => {
+      console.log(`     - ${review.place}: ${review.reason}`);
+    });
+  } else if (failureLog.reviews.length > 10) {
+    console.log(`   (Too many to display individually)`);
+  }
+
+  console.log('\n' + '='.repeat(60) + '\n');
+}
+
+/**
  * Generate unique ID for a place
  * @param {string} name - Place name
  * @param {string} address - Place address
@@ -55,6 +115,11 @@ export async function crawlGoogleMaps(options) {
   });
 
   let places = [];
+  const failureLog = {
+    areas: [],
+    places: [],
+    reviews: []
+  };
 
   try {
     if (parallel) {
@@ -62,7 +127,7 @@ export async function crawlGoogleMaps(options) {
       console.log(`🔄 Searching ${searchAreas.length} areas in parallel...`);
 
       const searchPromises = searchAreas.map(area =>
-        searchArea(browser, `${category} in ${area}, ${city}`, limit, crawlDelay, maxReviews, area)
+        searchArea(browser, `${category}s in ${area}, ${city}`, limit, crawlDelay, maxReviews, area, failureLog)
       );
 
       const results = await Promise.all(searchPromises);
@@ -72,8 +137,8 @@ export async function crawlGoogleMaps(options) {
       for (const area of searchAreas) {
         console.log(`Searching in ${area}...`);
 
-        const searchQuery = `${category} in ${area}, ${city}`;
-        const areaPlaces = await searchArea(browser, searchQuery, limit, crawlDelay, maxReviews);
+        const searchQuery = `${category}s in ${area}, ${city}`;
+        const areaPlaces = await searchArea(browser, searchQuery, limit, crawlDelay, maxReviews, area, failureLog);
 
         places.push(...areaPlaces);
 
@@ -91,6 +156,9 @@ export async function crawlGoogleMaps(options) {
 
   console.log(`✅ Total unique places found: ${uniquePlaces.length}`);
 
+  // Print failure summary
+  printFailureSummary(failureLog, searchAreas.length, uniquePlaces.length);
+
   return uniquePlaces;
 }
 
@@ -103,7 +171,7 @@ export async function crawlGoogleMaps(options) {
  * @param {number} maxReviews - Max reviews per place
  * @returns {Promise<Array>} - Array of places
  */
-async function searchArea(browser, searchQuery, limit, crawlDelay, maxReviews, areaName = '') {
+async function searchArea(browser, searchQuery, limit, crawlDelay, maxReviews, areaName = '', failureLog = null) {
   const page = await browser.newPage();
   const places = [];
 
@@ -118,13 +186,32 @@ async function searchArea(browser, searchQuery, limit, crawlDelay, maxReviews, a
     // Search
     await page.type('input[name="q"]', searchQuery);
     await page.keyboard.press('Enter');
-    await delay(3000);
+    await delay(5000); // Increased delay after search
 
-    // Wait for results
-    await page.waitForSelector('[role="feed"]', { timeout: 10000 }).catch(() => {
-      console.log(`  ⚠ No results: ${areaName || searchQuery}`);
+    // Wait for results - try multiple selectors
+    const hasResults = await page.waitForSelector('[role="feed"]', { timeout: 20000 })
+      .then(() => true)
+      .catch(async () => {
+        // Try alternative selector
+        const altResults = await page.$('[role="main"]').catch(() => null);
+        if (altResults) {
+          return true;
+        }
+        console.log(`  ⚠ No results: ${areaName || searchQuery}`);
+        if (failureLog) {
+          failureLog.areas.push({
+            area: areaName,
+            query: searchQuery,
+            reason: 'No results found'
+          });
+        }
+        return false;
+      });
+
+    if (!hasResults) {
+      await page.close();
       return [];
-    });
+    }
 
     // Scroll to load more results
     await scrollResults(page, limit);
@@ -140,37 +227,54 @@ async function searchArea(browser, searchQuery, limit, crawlDelay, maxReviews, a
     const targetCount = Math.min(placeLinks.length, limit);
     console.log(`  📍 ${areaName}: Found ${placeLinks.length} places, fetching ${targetCount}...`);
 
-    // Process places in batches (parallel within batches)
-    const batchSize = 5; // Process 5 places at a time
-    for (let i = 0; i < targetCount; i += batchSize) {
-      const batch = placeLinks.slice(i, Math.min(i + batchSize, targetCount));
-
-      const batchPromises = batch.map(async (link, idx) => {
-        try {
-          await delay(idx * 500); // Stagger requests within batch
-          const placeData = await scrapePlaceDetails(browser, link, maxReviews);
-          if (placeData) {
-            const globalIdx = i + idx + 1;
-            console.log(`    [${globalIdx}/${targetCount}] ${placeData.name} - ${placeData.rating}⭐`);
-          }
-          return placeData;
-        } catch (error) {
-          console.error(`    Error scraping place ${i + idx + 1}:`, error.message);
-          return null;
+    // Process places sequentially to avoid frame detached errors
+    for (let i = 0; i < targetCount; i++) {
+      const link = placeLinks[i];
+      try {
+        const placeData = await scrapePlaceDetails(browser, link, maxReviews, failureLog, areaName);
+        if (placeData) {
+          console.log(`    [${i + 1}/${targetCount}] ${placeData.name} - ${placeData.rating}⭐`);
+          places.push(placeData);
+        } else if (failureLog) {
+          failureLog.places.push({
+            area: areaName,
+            url: link,
+            index: i + 1,
+            reason: 'Failed to scrape place details'
+          });
         }
-      });
-
-      const batchResults = await Promise.all(batchPromises);
-      places.push(...batchResults.filter(p => p !== null));
-
-      await delay(crawlDelay);
+      } catch (error) {
+        console.error(`    ✗ Error scraping place ${i + 1}:`, error.message);
+        if (failureLog) {
+          failureLog.places.push({
+            area: areaName,
+            url: link,
+            index: i + 1,
+            reason: error.message
+          });
+        }
+      }
+      await delay(1000); // Small delay between each place
     }
 
     console.log(`  ✓ ${areaName}: Completed ${places.length} places`);
   } catch (error) {
     console.error(`  ✗ Error searching ${areaName}:`, error.message);
+    if (failureLog) {
+      failureLog.areas.push({
+        area: areaName,
+        query: searchQuery,
+        reason: error.message
+      });
+    }
   } finally {
-    await page.close();
+    try {
+      if (page && !page.isClosed()) {
+        await page.close();
+      }
+    } catch (err) {
+      // Ignore close errors
+    }
   }
 
   return places;
@@ -201,9 +305,11 @@ async function scrollResults(page, targetCount) {
  * @param {Object} browser - Puppeteer browser
  * @param {string} url - Place URL
  * @param {number} maxReviews - Max reviews to collect
+ * @param {Object} failureLog - Failure log object
+ * @param {string} areaName - Name of the search area
  * @returns {Promise<Object>} - Place data
  */
-async function scrapePlaceDetails(browser, url, maxReviews) {
+async function scrapePlaceDetails(browser, url, maxReviews, failureLog = null, areaName = '') {
   const page = await browser.newPage();
 
   try {
@@ -211,7 +317,7 @@ async function scrapePlaceDetails(browser, url, maxReviews) {
 
     // Wait for main content to load
     await page.waitForSelector('h1', { timeout: 10000 }).catch(() => {});
-    await delay(5000); // Give more time for dynamic content
+    await delay(3000); // Wait for dynamic content
 
     // Extract basic info
     const placeData = await page.evaluate(() => {
@@ -339,11 +445,9 @@ async function scrapePlaceDetails(browser, url, maxReviews) {
     // Remove debug text before returning
     delete placeData.debugText;
 
-    // Extract reviews
-    const reviews = await extractReviews(page, maxReviews);
-
-    // Analyze sentiment
-    const sentimentScore = analyzeReviews(reviews);
+    // Skip review extraction if not needed (user doesn't require it)
+    const reviews = [];
+    const sentimentScore = 0;
 
     // Generate ID
     const id = generatePlaceId(placeData.name, placeData.address);
@@ -351,6 +455,7 @@ async function scrapePlaceDetails(browser, url, maxReviews) {
     return {
       id,
       ...placeData,
+      area: areaName,
       googleMapsUrl: url,
       reviews,
       sentimentScore,
@@ -359,9 +464,21 @@ async function scrapePlaceDetails(browser, url, maxReviews) {
     };
   } catch (error) {
     console.error(`Error scraping ${url}:`, error.message);
+    if (failureLog) {
+      failureLog.places.push({
+        url,
+        reason: `Scraping error: ${error.message}`
+      });
+    }
     return null;
   } finally {
-    await page.close();
+    try {
+      if (page && !page.isClosed()) {
+        await page.close();
+      }
+    } catch (err) {
+      // Ignore close errors
+    }
   }
 }
 
@@ -371,7 +488,7 @@ async function scrapePlaceDetails(browser, url, maxReviews) {
  * @param {number} maxReviews - Max reviews to extract
  * @returns {Promise<string[]>} - Array of review texts
  */
-async function extractReviews(page, maxReviews) {
+async function extractReviews(page, maxReviews, failureLog = null, placeName = '') {
   try {
     // Click on reviews tab if present
     const reviewsButtonSelector = 'button[aria-label*="Reviews"]';
@@ -397,9 +514,22 @@ async function extractReviews(page, maxReviews) {
         .filter(text => text.length > 10); // Filter out empty or very short reviews
     });
 
+    if (reviews.length === 0 && failureLog) {
+      failureLog.reviews.push({
+        place: placeName,
+        reason: 'No reviews found'
+      });
+    }
+
     return reviews.slice(0, maxReviews);
   } catch (error) {
     console.error('Error extracting reviews:', error.message);
+    if (failureLog) {
+      failureLog.reviews.push({
+        place: placeName,
+        reason: `Review extraction error: ${error.message}`
+      });
+    }
     return [];
   }
 }

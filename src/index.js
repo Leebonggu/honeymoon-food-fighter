@@ -96,17 +96,16 @@ async function crawl(options) {
         crawlDelay: parseInt(process.env.CRAWL_DELAY_MS || '2000'),
         maxReviews: parseInt(process.env.MAX_REVIEWS_PER_PLACE || '20'),
         headless: process.env.HEADLESS !== 'false',
-        parallel: true
+        parallel: false // Sequential to avoid Google rate limiting
       });
 
       crawlSpinner.succeed(chalk.green(`Found ${places.length} ${cat}s`));
 
-      // Add category to each place
+      // Add category and city to each place (area already set by crawler)
       const categorizedPlaces = places.map(place => ({
         ...place,
         category: CATEGORIES[cat],
-        city: cityConfig.name,
-        area: extractArea(place.address, cityConfig.searchAreas)
+        city: cityConfig.name
       }));
 
       allPlaces.push(...categorizedPlaces);
